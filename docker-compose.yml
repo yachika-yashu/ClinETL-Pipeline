@@ -1,0 +1,399 @@
+version: '3.8'
+
+services:
+
+  # ============================================================================
+  # MESSAGE BROKER - Kafka with KRaft (No Zookeeper)
+  # ============================================================================
+  # WHY THIS BLOCK
+  # Kafka is the backbone of our streaming pipeline. It decouples data
+  # generation from processing — Synthea pushes data to Kafka topics, and
+  # Spark consumes asynchronously. KRaft mode (Kafka Raft Consensus) replaced
+  # Zookeeper in Kafka 3.3+ — Kafka manages its own metadata (modern approach).
+  # ============================================================================
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0 # kafka ready made container
+    container_name: kafka # name in docker 
+    environment:
+      # KRaft Mode Configuration (replaces Zookeeper)
+      KAFKA_PROCESS_ROLES: broker,controller    # kafka will act as  broker (data stoe +serve) + controller (cluster brain (leader election, metadata)
+      KAFKA_NODE_ID: 1                           # Unique node ID in cluster of kafka server. here only one server so id=1
+      KAFKA_CLUSTER_ID: MkQkTjY1NzE5MjM0OTAxMDc2  # Fixed UUID (reproducible)
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093  # Controller quorum voters, this tels who is controller here just single node so itself is decision maker, 29093 → internal controller communication. node=1, host=kafka and port =29093
+
+      # Listeners (add CONTROLLER for KRaft)
+      KAFKA_LISTENERS: PLAINTEXT://kafka:29092,CONTROLLER://kafka:29093 #posts numbers on which kafka is listening and waiting for connections and their function 29093 → port for internal controller communication, 29092 → broker traffic (door which lets data in and out)
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://kafka:9092 # advertised listner means client (producers/consumers) can connect to kafka on which address internal Docker network → kafka:29092, external access → kafka:9092. since we are using docker single node setup so same address for listener and advertised listener In real production systems, listener is local and advertised is public ip/dns
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT #mapping which listener will follow which security protocol 1. Normal Kafka traffic: no encryption, plaintext, 2. Internal Kafka brain communication 3. External access (your laptop / apps outside Docker) Production alternative Use: SSL / SASL_SSL
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT #Brokers talk to each other using PLAINTEXT channel
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER #which listener is used for Controller communication : CONTROLLER
+
+      # Metadata Log
+      KAFKA_METADATA_LOG_DIR: /var/lib/kafka/metadata #Where cluster metadata (topics info, leaders, brokers state) is stored
+
+      # Auto Topics
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true" #if topic does not already exist kafka auto create when producer sends data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1 #offset: how much consumer has already read. kafka remember Consumer A → Partition 0 → Offset 150 . here we are saying how many copies of backup of offset will be saved here 1 means no backup. If broker crashes? replication = 1 → offset data gone risk. in production we will increase this
+
+      # Replication + Cleanup
+      KAFKA_LOG_RETENTION_HOURS: 24 # Data delete after 24 hours
+      KAFKA_LOG_SEGMENT_BYTES: 1073741824 # Each log file size limit 1gp=b
+    ports:
+      - "9092:9092"      # PLAINTEXT_HOST (external)
+      - "29092:29092"    # PLAINTEXT (internal)
+      - "29093:29093"    # CONTROLLER (KRaft quorum)
+    volumes:
+      - kafka-data:/var/lib/kafka/data #Kafka data persistence on disk (data will not lost on container restart)
+    networks:
+      - clinical-net # the network where kafka will be connected to other services
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions.sh", "--bootstrap-server=localhost:9092"] #to check if kafka is alive
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================================================
+  # STREAM PROCESSING - Spark Master + Spark Worker
+  # ============================================================================
+  # WHY THIS BLOCK
+  # Spark Structured Streaming is our ETL engine. It reads from Kafka topics,
+  # performs transformations (validation, quality checks, ML), and writes to
+  # Delta Lake / PostgreSQL. 
+  # Master is the manager distribute/ coordinates tasks;
+  #  Worker are employees executes tasks.
+  # ============================================================================
+
+  spark-master:
+    image: bitnami/spark:3.5.0
+    container_name: spark-master
+    environment:
+      SPARK_MODE: master #boss node receive jobs, assign to workers and cooordinate clusters
+      SPARK_RPC_AUTHENTICATION_ENABLED: "no" # no login required 
+      SPARK_RPC_ENCRYPTION_ENABLED: "no" #no encryption required 
+      SPARK_LOCAL_STORAGE_ENCRYPTION_ENABLED: "no"
+      SPARK_SSL_ENABLED: "no" # like kafka was not ssl enabled just plaintext, spark is also not ssl enabled
+    ports:
+      - "8080:8080"  # Spark UI dashboard
+      - "7077:7077"  # Master for internal communictaion with workers, client app, cluster connection
+      - "6066:6066"  # REST API so that externam app can submit jobs
+    volumes:
+      - spark-data:/opt/spark-apps
+      - spark-logs:/opt/spark-logs #data and logs persistence
+    networks:
+      - clinical-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/"] # see if master ui is alive
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  spark-worker:
+    image: bitnami/spark:3.5.0
+    container_name: spark-worker
+    depends_on:
+      spark-master:
+        condition: service_healthy # worker will start when master is healthy
+    environment:
+      SPARK_MODE: worker
+      SPARK_MASTER_URL: spark://spark-master:7077 #master of this worker
+      SPARK_WORKER_MEMORY: 2G # 2gb RAM
+      SPARK_WORKER_CORES: 2 #2 cpu cores
+    ports:
+      - "8081:8081"  # Worker UI dashboard shows loads of jobs, memory usage and active tasks
+    volumes:
+      - spark-data:/opt/spark-apps
+      - spark-logs:/opt/spark-logs
+    networks:
+      - clinical-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8081/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================================================
+  # STORAGE - PostgreSQL (Audit Logs + Analytics)
+  # ============================================================================
+  # WHY THIS BLOCK
+  # PostgreSQL stores immutable audit trails (FDA requirement), quality check
+  # results, alert history, and processed analytics. Using two schemas:
+  # - audit: immutable append-only logs (never update, only insert)
+  # - analytics: processed data, alerts, model predictions
+  # ============================================================================
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    environment:
+      POSTGRES_USER: clinical_user
+      POSTGRES_PASSWORD: clinical_password_dev
+      POSTGRES_DB: clinical_trial
+    ports:
+      - "5432:5432" #acccess postgres db here
+    volumes:
+      - postgres-data:/var/lib/postgresql/data # Named volume (managed by Docker, persists DB data
+      - ./storage/postgres_setup.sql:/docker-entrypoint-initdb.d/01-setup.sql #this runs setup.sql only for first time to create tables
+    networks:
+      - clinical-net #Docker Compose sets up a default network where services can communicate using their names as hostnames.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clinical_user"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================================================
+  # DATA GENERATION - Synthea (Patient Data Generator)
+  # ============================================================================
+  # WHY THIS BLOCK
+  # Synthea generates synthetic patient records compliant with CDISC SDTM.
+  # This runs once to populate initial data, then our stream_simulator
+  # streams records to Kafka. No PHI risk (all synthetic).
+  # ============================================================================
+
+  synthea:
+    image: synthea/synthea:latest
+    container_name: synthea
+    environment:
+      SEED: 42  # Reproducible patients
+    volumes:
+      - synthea-output:/output
+    networks:
+      - clinical-net
+    # Synthea runs once on startup to generate 500 patients
+
+    # Inside the Docker container, a bash command is executed to start the Synthea Java application. The Java runtime runs the JAR file, which 
+      # already includes the Synthea code along with all required libraries and dependencies. It generates 500 synthetic patients using the -p 500 
+      # parameter, and the -s 42 seed ensures the output is reproducible every time. The -c /output/synthea_config.json option provides a    
+      # configuration file that defines custom rules for patient generation. The output format is set to CSV using -of csv, and all generated data is # stored in the /output/data directory specified by -d. Additionally, 2>&1 redirects error output to standard output so both logs and errors 
+      # appear together, and head -20 limits the displayed logs to the first 20 lines to keep the output clean and readable.
+    command: >
+      bash -c "
+      java -jar synthea-with-dependencies.jar \
+        -p 500 \
+        -s 42 \
+        -c /output/synthea_config.json \
+        -of csv \
+        -d /output/data \
+        2>&1 | head -20 
+      "
+      
+    healthcheck:
+      test: ["CMD", "test", "-d", "/output/data"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ============================================================================
+  # PIPELINE SERVICES - main orchestration and processing engine of the clinical streaming architecture
+  # It builds a custom Python-based container using the local Dockerfile
+  # ============================================================================
+  # WHY THIS BLOCK
+  # This is where the main ETL logic lives. Reads from Kafka, validates
+  # against CDISC SDTM schema, checks data quality (ranges, missing values),
+  # detects anomalies with ML, and writes to PostgreSQL + Delta Lake.
+  # ============================================================================
+
+  pipeline:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pipeline
+    depends_on: # The service starts only after Kafka, PostgreSQL, Spark master, and Synthea become healthy
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      spark-master:
+        condition: service_healthy
+      synthea:
+        condition: service_healthy
+    environment:
+      # Kafka
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092 #Here Kafka broker is running
+      KAFKA_TOPIC_PATIENTS: clinical_trial.patients #topic is like a folder in kafka where data is stored
+      KAFKA_TOPIC_VITALS: clinical_trial.vitals
+      KAFKA_TOPIC_LABS: clinical_trial.labs
+      
+      # PostgreSQL variables provide database credentials and connection details so processed data can be stored in the clinical database
+      DB_USER: clinical_user
+      DB_PASSWORD: clinical_password_dev
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: clinical_trial
+      
+      # Spark
+      SPARK_MASTER_URL: spark://spark-master:7077
+      
+      # Pipeline config
+      SYNTHEA_OUTPUT_PATH: /synthea-output/data
+      QUALITY_CHECK_ENABLED: "true"
+      ANOMALY_DETECTION_ENABLED: "true"
+      DRIFT_DETECTION_ENABLED: "true"
+      ALERT_ENABLED: "true"
+    volumes: #The volumes section mounts local project folders into the container for live development
+      - ./pipeline:/app/pipeline
+      - ./storage:/app/storage
+      - ./governance:/app/governance
+      - ./ml:/app/ml
+      - synthea-output:/synthea-output
+    networks:
+      - clinical-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ============================================================================
+  # API LAYER - FastAPI (Alerts + Health Checks)
+  # ============================================================================
+  # WHY THIS BLOCK
+  # Exposes REST endpoints for:
+  # - /health: Pipeline status
+  # - /alerts: Recent alerts (with severity, patient, action)
+  # - /audit-logs: Audit trail queries
+  # - /metrics: Data quality metrics
+  # Connected to Slack for real-time notifications.
+  # ============================================================================
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api # This Dockerfile creates a lightweight Python 3.11 container for running the FastAPI-based clinical application.this image containes alerting , api and governance folder codes.
+    container_name: api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_USER: clinical_user
+      DB_PASSWORD: clinical_password_dev
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: clinical_trial
+      
+      # Slack webhook (set in .env)
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-https://hooks.slack.com/services/YOUR/WEBHOOK/URL} # API/app can send messages directly to Slack , change in .env 
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./alerting:/app/alerting #live code updates without rebuilding container, governance folder is not mounted as it hardly changes
+      - ./api:/app/api
+    networks:
+      - clinical-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================================================
+  # DASHBOARD - Streamlit (Real-time Monitoring)
+  # ============================================================================
+  # WHY THIS BLOCK
+  # Interactive dashboard showing:
+  # - KPIs: Records processed, data quality %, alert counts
+  # - Charts: Vital trends, anomaly scores, model predictions
+  # - Alerts: Recent critical events + actions
+  # - Audit logs: Who changed what, when, why (compliance view)
+  # ============================================================================
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.dashboard
+    container_name: dashboard
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_USER: clinical_user
+      DB_PASSWORD: clinical_password_dev
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: clinical_trial
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./dashboard:/app/dashboard
+    networks:
+      - clinical-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+
+  # ============================================================================
+  # MONITORING (Optional) - Grafana + Prometheus
+  # ============================================================================
+  # Not included in MVP, but architecture is ready for:
+  # - Prometheus: Scrape metrics from FastAPI + Spark
+  # - Grafana: Dashboards for infrastructure health
+  # ============================================================================
+
+networks:
+  clinical-net:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  kafka-data:          # KRaft metadata storage
+  spark-data:
+  spark-logs:
+  synthea-output:
+
+# ============================================================================
+# HOW TO RUN
+# ============================================================================
+#
+# docker-compose up
+#
+# This will:
+# 1. Start Kafka in KRaft mode (no Zookeeper needed)
+# 2. Start Spark Master + Worker (20 sec)
+# 3. Start PostgreSQL + initialize schema (10 sec)
+# 4. Generate 500 synthetic patients with Synthea (60 sec)
+# 5. Start Pipeline service (reads Kafka, processes, writes)
+# 6. Start API (health checks, alert endpoints)
+# 7. Start Dashboard (http://localhost:8501)
+#
+# Total startup: ~3-5 minutes
+#
+# KRaft Mode Notes:
+# - Kafka manages its own metadata (no Zookeeper dependency)
+# - KAFKA_PROCESS_ROLES=broker,controller: Single node acts as both
+# - KAFKA_CLUSTER_ID: Fixed UUID for reproducibility
+# - More info: https://kafka.apache.org/documentation/#kraft
+#
+# ============================================================================
+# COMMON MISTAKES
+# ============================================================================
+#
+# ❌ "Pipeline keeps crashing" 
+#    → Usually Kafka not healthy. Run `docker-compose logs kafka` to check.
+#
+# ❌ "Out of memory errors"
+#    → Spark + Kafka are memory-hungry. Ensure Docker Desktop has 8GB+ RAM.
+#
+# ❌ "Postgres connection refused"
+#    → Schema init failed. Run `docker-compose down -v && docker-compose up`
+#      to clear volumes and reinitialize.
+#
+# ❌ "Dashboard shows no data"
+#    → Pipeline hasn't finished processing. Wait 2-3 minutes, refresh.
+#
+# ============================================================================
+# REAL WORLD USAGE
+# ============================================================================
+#
+# In production, you'd split this into multiple deployments:
+# - Kafka cluster (3+ brokers, Zookeeper ensemble)
+# - Spark cluster (master + N workers on EC2 spot instances)
+# - RDS PostgreSQL (read replicas for analytics, main for audit)
+# - Managed streaming (AWS Kinesis instead of Kafka)
+# - Orchestration (Airflow on MWAA, Kubernetes for Spark)
+#
+# This Docker setup is perfect for dev/demo/portfolio — shows you understand
+# the full architecture even if the scale is local.
+# ============================================================================

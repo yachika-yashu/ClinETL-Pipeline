@@ -1,0 +1,24 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y postgresql-client curl && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY alerting /app/alerting
+COPY api /app/api
+COPY governance /app/governance
+
+HEALTHCHECK --interval=10s --timeout=5s --retries=5 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+
+# This Dockerfile creates a lightweight Python 3.11 container for running the FastAPI-based clinical application. this image containes alerting , api and governance folder codes. FROM python:3.11-slim uses a minimal Python image to keep the container small and efficient. WORKDIR /app sets /app as the working directory inside the container, so all commands run from there. The RUN apt-get update && apt-get install -y postgresql-client curl command installs PostgreSQL client tools (to interact with the Postgres database) and curl (used mainly for health checks), and then removes unnecessary package cache files to reduce image size.
+
+# The COPY requirements.txt . instruction copies the Python dependency file into the container, and RUN pip install --no-cache-dir -r requirements.txt installs all required Python libraries without storing pip cache to save space. The next COPY commands copy the project folders (alerting, api, and governance) into the /app directory inside the container.
+
+# The HEALTHCHECK instruction continuously checks whether the API is healthy by sending a request to http://localhost:8000/health every 10 seconds. If the request fails, the container is marked unhealthy after 5 retries. Finally, CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"] starts the FastAPI application using the Uvicorn ASGI server, making the API accessible on port 8000 and allowing external containers or systems to connect to it.

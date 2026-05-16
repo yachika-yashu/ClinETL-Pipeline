@@ -1,0 +1,189 @@
+# ============================================================================
+# REQUIREMENTS.TXT - Python Dependencies for Clinical Trial Pipeline
+# ============================================================================
+# WHY THIS BLOCK
+# These are all the Python libraries needed for the pipeline to run.
+# Versions are pinned (not flexible) for reproducibility — same versions
+# run everywhere (local, CI, production).
+# ============================================================================
+
+# ============================================================================
+# DATA PROCESSING & ANALYTICS
+# ============================================================================
+
+# Apache Spark (real-time streaming + batch processing)
+pyspark==3.5.0
+
+# Data manipulation
+pandas==2.1.3
+numpy==1.26.2
+
+# ============================================================================
+# MESSAGE STREAMING
+# ============================================================================
+
+# Kafka Python client (connect to Kafka topics)
+kafka-python==2.3.1
+
+# ============================================================================
+# DATABASES
+# ============================================================================
+
+# PostgreSQL driver (connect to Postgres, run audit queries)
+psycopg2-binary==2.9.9
+
+# SQLAlchemy ORM (easier database interactions)
+sqlalchemy==2.0.23
+
+# ============================================================================
+# DATA QUALITY & VALIDATION
+# ============================================================================
+
+# Great Expectations (define data quality expectations, validate on ingest)
+great-expectations==0.18.9
+
+# Schema validation (CDISC SDTM format validation)
+marshmallow==3.20.1
+
+# ============================================================================
+# MACHINE LEARNING
+# ============================================================================
+
+# Scikit-learn (anomaly detection, preprocessing)
+scikit-learn==1.3.2
+
+# XGBoost (adverse event prediction model)
+xgboost==2.0.2
+
+# Data drift detection (statistical tests + visualizations)
+evidently==0.4.12
+
+# ============================================================================
+# API & WEB FRAMEWORKS
+# ============================================================================
+
+# FastAPI (REST API for alerts, health checks, audit queries)
+fastapi==0.104.1
+
+# ASGI server (run FastAPI)
+uvicorn==0.24.0
+
+# Streamlit (interactive dashboard)
+streamlit==1.29.0
+
+# Requests HTTP library (call external APIs, webhooks)
+requests==2.31.0
+
+# ============================================================================
+# LOGGING & MONITORING
+# ============================================================================
+
+# Python logging (structured logs)
+python-json-logger==2.0.7
+
+# ============================================================================
+# UTILITIES
+# ============================================================================
+
+# Environment variable management (.env files)
+python-dotenv==1.0.0
+
+# Date/time utilities
+pytz==2023.3
+
+# UUID generation (record IDs)
+uuid6==1.0.3
+
+# ============================================================================
+# DEVELOPMENT & TESTING (optional, can be in separate dev-requirements.txt)
+# ============================================================================
+
+# Unit testing
+pytest==7.4.3
+
+# Code coverage
+pytest-cov==4.1.0
+
+# Mocking
+pytest-mock==3.12.0
+
+# ============================================================================
+# VERSION NOTES
+# ============================================================================
+#
+# 
+#
+# PySpark 3.5.0
+#   - Latest stable (3.6 still in RC)
+#   - Good Kafka connector integration
+#   - Structured Streaming is production-ready
+#
+# Pandas 2.1.3
+#   - Latest stable 2.x series
+#   - Performance improvements, API cleanup
+#
+# Great Expectations 0.18.9
+#   - Latest stable
+#   - Good Delta Lake support
+#   - Active maintenance
+#
+# Scikit-learn 1.3.2
+#   - Latest stable
+#   - Isolation Forest is well-tested
+#   - Good for small/medium datasets
+#
+# XGBoost 2.0.2
+#   - Latest major version (2.0 came out 2024)
+#   - Faster training, better distributed support
+#
+# Evidently AI 0.4.12
+#   - Latest stable
+#   - Drift detection + monitoring
+#   - Good for production ML monitoring
+#
+# ============================================================================
+# HOW TO USE
+# ============================================================================
+#
+# Install all dependencies:
+#   pip install -r requirements.txt
+#
+# Install with development tools:
+#   pip install -r requirements.txt -r dev-requirements.txt
+#
+# Freeze current environment (useful for CI/CD):
+#   pip freeze > frozen-requirements.txt
+#
+# Update to newer versions (careful, test well!):
+#   pip install --upgrade pyspark kafka-python
+#   pip freeze > requirements.txt
+#
+# ============================================================================
+
+#
+# ============================================================================
+# REAL WORLD USAGE
+# ============================================================================
+#
+# In production, you'd:
+# 1. Use separate requirements files:
+#    - requirements.txt (core dependencies, pinned)
+#    - requirements-dev.txt (pytest, black, mypy, etc.)
+#    - requirements-ml.txt (heavy ML libs, optional)
+#
+# 2. Use lock files (Poetry, Pipenv):
+#    - Locks transitive dependencies too
+#    - Better for reproducibility
+#
+# 3. Security scanning:
+#    - pip-audit (check for known vulnerabilities)
+#    - Safety (CVE database checks)
+#    - Dependabot (GitHub auto-updates)
+#
+# 4. Performance optimization:
+#    - Use wheels instead of source (faster installs)
+#    - Cache pip downloads in CI/CD
+#    - Pre-build images with dependencies (layer caching)
+#
+#
+# ============================================================================

@@ -1,0 +1,141 @@
+# ============================================================================
+# .GITIGNORE - Files to exclude from Git version control
+# ============================================================================
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+docs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+.sublime-project
+.sublime-workspace
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.hypothesis/
+
+# Logs
+*.log
+logs/
+/app/logs/
+
+# Data & artifacts
+/data/
+*.csv
+*.parquet
+*.pickle
+/synthea-output/
+/delta_lake/
+
+# Environment variables (NEVER commit secrets!)
+.env
+.env.local
+.env.*.local
+
+# Docker artifacts
+.docker-compose.override.yml
+docker-compose.override.yml
+
+# Database backups
+*.sql
+*.dump
+*.tar.gz
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# Temporary files
+*.tmp
+*.bak
+.#*
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# Mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre
+.pyre/
+
+# Black
+.black-cache/
+
+# Markdown backups
+*.md.bak
+
+# CI/CD
+.github/workflows/*.local.yml
+
+# Production data (should never commit)
+production_audit_logs/
+production_data/
+
+# Airflow
+airflow/logs/
+airflow/dags/__pycache__/
+airflow/plugins/__pycache__/
+
+# Grafana
+grafana/plugins/
+grafana/provisioning/dashboards/*.json.backup
+
+# Great Expectations
+great_expectations/uncommitted/
+
+# IDE-specific
+.project
+.pydevproject
+.settings/
+.vscode-server/
+
+# Node modules (if Streamlit extensions use npm)
+node_modules/
+package-lock.json
+
+# Misc
+.cache/
+*.cache
+site-packages/
